@@ -73,10 +73,10 @@ Identifiers, packages and repository names are three views of the same thing:
 | --- | --- |
 | `c7s status` | Per extension: in sync, panel has uncommitted changes, or missing from the panel. |
 | `c7s new <package>` | Scaffolds via `panel-rs extensions init`, creates the repository, makes the first commit. |
-| `c7s commit [package...] [msg]` | **The one you use most.** Pulls the panel's version into the repository, commits, pushes if a remote exists. |
+| `c7s commit [package...] [msg] [--no-release]` | **The one you use most.** Pulls the panel's version into the repository, commits and pushes, then creates or refreshes the `v<version>` release by default. |
 | `c7s export [package...]` | Runs the panel's export (all its checks) and copies the archive to `<repo>/dist`. |
 | `c7s release [package...] [tag]` | Export, commit, then attach the archive to a GitHub release. Tag defaults to `v<version from Cargo.toml>`. |
-| `c7s repo [package...] [name]` | Creates the GitHub repo and pushes. Needs `gh` authenticated. |
+| `c7s repo [package...] [name] [--no-release]` | Creates the GitHub repo and pushes, then creates or refreshes its release by default. Needs `gh` authenticated. |
 | `c7s pull [package...]` | Panel → repository, no commit. `commit` calls this for you. |
 | `c7s install [package...]` | Repository → panel, then `extensions resync`. |
 | `c7s install-all` | Every extension back into the panel, then `pnpm install`. |
@@ -94,9 +94,10 @@ all), otherwise `whiptail` (space selects, enter confirms, esc cancels). `commit
 extensions with uncommitted panel changes for you.
 
 ```bash
-c7s commit                                          # pick from the list
+c7s commit                                          # pick from the list and release by default
 c7s export com.example.autologin com.example.theme  # or name them
 c7s commit com.example.autologin com.example.theme "fix: shared typo"
+c7s commit com.example.autologin --no-release      # commit and push without a release
 ```
 
 Each package runs on its own, so one failing does not stop the rest; a summary of what
@@ -188,6 +189,11 @@ not supposed to commit to the panel, and the error tells you how to reset it.
 c7s export com.example.autologin     # -> <repo>/dist/com_example_autologin.c7s.zip
 c7s release com.example.autologin    # same, plus a GitHub release
 ```
+
+`c7s commit` and `c7s repo` create or refresh a GitHub release by default, using the extension's
+Cargo version as `v<version>` and attaching the `.c7s.zip`. Existing release assets are replaced.
+Pass `--no-release` to either command to skip release creation. `c7s release` remains available
+when you want an explicit tag.
 
 Install it on a panel with:
 

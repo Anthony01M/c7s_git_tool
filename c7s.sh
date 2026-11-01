@@ -233,11 +233,22 @@ cmd_new() {
 
 cmd_repo() {
   local package="${1:-}"
-  [ -n "$package" ] || die "usage: c7s repo <package.name> [repo-name]"
-  local repo name user
-  [ "$#" -le 2 ] || die "usage: c7s repo <package.name> [repo-name]"
+  [ -n "$package" ] || die "usage: c7s repo <package.name> [repo-name] [--no-release]"
+  local repo name user release name_set arg
   repo="$(repo_dir_of "$package")"
-  name="${2:-$(repo_of "$package")}"
+  name="$(repo_of "$package")"
+  release=1
+  name_set=0
+  for arg in "${@:2}"; do
+    case "$arg" in
+      --no-release) release=0 ;;
+      *)
+        [ "$name_set" -eq 0 ] || die "usage: c7s repo <package.name> [repo-name] [--no-release]"
+        name="$arg"
+        name_set=1
+        ;;
+    esac
+  done
   [ -d "$repo" ] || die "no repository at $repo, run: c7s pull $package"
 
   command -v gh >/dev/null 2>&1 || die "gh is not installed, see https://cli.github.com"
@@ -245,6 +256,9 @@ cmd_repo() {
   user="$(github_user)"
 
   cmd_pull "$package"
+  if [ "$release" -eq 1 ]; then
+    cmd_export "$package"
+  fi
 
   cd "$repo"
   [ -d .git ] || git init -b main
@@ -258,13 +272,29 @@ cmd_repo() {
   fi
 
   printf 'https://github.com/%s/%s\n' "$user" "$name"
+  if [ "$release" -eq 1 ]; then
+    publish_release "$package"
+  fi
 }
 
 cmd_commit() {
   local package="${1:-}"
-  [ -n "$package" ] || die "usage: c7s commit <package.name> [message]"
-  local repo
+  [ -n "$package" ] || die "usage: c7s commit <package.name> [message] [--no-release]"
+  local repo release message message_set arg
   repo="$(repo_dir_of "$package")"
+  release=1
+  message="chore: update $package"
+  message_set=0
+  for arg in "${@:2}"; do
+    case "$arg" in
+      --no-release) release=0 ;;
+      *)
+        [ "$message_set" -eq 0 ] || die "usage: c7s commit <package.name> [message] [--no-release]"
+        message="$arg"
+        message_set=1
+        ;;
+    esac
+  done
 
   cmd_pull "$package"
 
@@ -274,26 +304,64 @@ cmd_commit() {
     printf 'nothing to commit\n'
     return
   fi
-  git commit -m "${2:-chore: update $package}"
-  git remote get-url origin >/dev/null 2>&1 && git push
+  if [ "$release" -eq 1 ]; then
+    git remote get-url origin >/dev/null 2>&1 ||
+      die "no origin remote for $package; add one or pass --no-release"
+    command -v gh >/dev/null 2>&1 || die "gh is not installed, see https://cli.github.com"
+    gh auth status >/dev/null 2>&1 || die "gh is not authenticated, run: gh auth login"
+    cmd_export "$package"
+    cd "$repo"
+  fi
+
+  git commit -m "$message"
+  if git remote get-url origin >/dev/null 2>&1; then
+    git push
+  elif [ "$release" -eq 1 ]; then
+    die "no origin remote for $package; add one or pass --no-release"
+  fi
+  if [ "$release" -eq 1 ]; then
+    publish_release "$package"
+  fi
+}
+
+publish_release() {
+  local package="$1"
+  local repo identifier tag version
+  repo="$(repo_dir_of "$package")"
+  identifier="$(identifier_of "$package")"
+  version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$(panel_dir_of "$package")/Cargo.toml" | head -1)"
+  [ -n "$version" ] || die "could not read extension version for $package"
+  tag="${2:-v$version}"
+  local archive="$repo/dist/$identifier.c7s.zip"
+  [ -f "$archive" ] || die "release archive is missing: $archive"
+
+  command -v gh >/dev/null 2>&1 || die "gh is not installed, see https://cli.github.com"
+  if gh release view "$tag" >/dev/null 2>&1; then
+    gh release upload "$tag" "$archive" --clobber
+  else
+    gh release create "$tag" "$archive" --title "$tag" --notes "$package $version"
+  fi
 }
 
 cmd_release() {
   local package="${1:-}"
   [ -n "$package" ] || die "usage: c7s release <package.name> [tag]"
-  local repo identifier tag version
+  local repo version tag
   repo="$(repo_dir_of "$package")"
-  identifier="$(identifier_of "$package")"
+  [ -d "$repo/.git" ] || die "no Git repository at $repo"
+  cd "$repo"
+  git remote get-url origin >/dev/null 2>&1 || die "no origin remote for $package"
   version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$(panel_dir_of "$package")/Cargo.toml" | head -1)"
+  [ -n "$version" ] || die "could not read extension version for $package"
   tag="${2:-v$version}"
 
   command -v gh >/dev/null 2>&1 || die "gh is not installed, see https://cli.github.com"
+  gh auth status >/dev/null 2>&1 || die "gh is not authenticated, run: gh auth login"
 
+  cmd_pull "$package"
   cmd_export "$package"
-  cmd_commit "$package" "chore: release $tag"
-
-  cd "$repo"
-  gh release create "$tag" "$repo/dist/$identifier.c7s.zip" --title "$tag" --notes "$package $version"
+  cmd_commit "$package" "chore: release $tag" --no-release
+  publish_release "$package" "$tag"
 }
 
 cmd_clone() {
@@ -571,17 +639,18 @@ c7s only moves that code in and out of git and builds archives.
 
   c7s status                              what the panel has that git does not
   c7s new     <package.name>              scaffold an extension and its repository
-  c7s commit  [package.name...] [message] pull from the panel, commit and push
+  c7s commit  [package.name...] [message] [--no-release] sync, commit, push and release
   c7s export  [package.name...]           build the .c7s.zip into <repo>/dist
   c7s release [package.name...] [tag]     export, commit and attach to a GitHub release
-  c7s repo    [package.name...] [name]    create the GitHub repo and push
+  c7s repo    [package.name...] [name] [--no-release] publish the repo and release
   c7s pull    [package.name...]           panel -> repository, without committing
   c7s install [package.name...]           repository -> panel (after a panel update)
   c7s install-all                         reinstall every extension into the panel
 
 Commands that take [package.name...] accept several packages. Leave them out
 to pick from a scrollable list instead (fzf if installed, otherwise whiptail).
-commit ticks the extensions that have uncommitted panel changes for you.
+commit ticks the extensions that have uncommitted panel changes for you. Commit and repo
+publish create or refresh the v<version> GitHub release by default; pass --no-release to skip.
   c7s update  [--discard] [--build]     git pull the panel, around your local changes
   c7s clone   <repo-name>               clone a repo and install it into the panel
   c7s run     [package.name...]           start a throwaway panel with only these extensions
