@@ -18,6 +18,8 @@ RUN_BIND="${RUN_BIND:-127.0.0.1}"
 RUN_PORT="${RUN_PORT:-8090}"
 RUN_MEMORY="${RUN_MEMORY:-6g}"
 RUN_JOBS="${RUN_JOBS:-2}"
+AI_DOC="${AI_DOC:-}"
+AI_DOC_URL="${AI_DOC_URL:-https://calagopus.com/ai-doc/extensions.md}"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
@@ -186,6 +188,7 @@ cmd_update() {
   fi
 
   "$(panel_rs)" extensions resync >/dev/null
+  refresh_ai_doc || true
   cd "$PANEL_DIR/frontend" && pnpm install
 
   if [ "$build" -eq 0 ]; then
@@ -491,6 +494,63 @@ run_many() {
   [ "${#failed[@]}" -eq 0 ]
 }
 
+ai_doc_path() {
+  local path="$1"
+  case "$path" in
+    /*) printf '%s' "$path" ;;
+    *)  printf '%s/%s' "$PANEL_DIR" "$path" ;;
+  esac
+}
+
+remember_ai_doc() {
+  local value="$1"
+  mkdir -p "$(dirname "$CONFIG_FILE")"
+  touch "$CONFIG_FILE"
+  local kept
+  kept="$(grep -v '^AI_DOC=' "$CONFIG_FILE" || true)"
+  { [ -n "$kept" ] && printf '%s\n' "$kept"; printf 'AI_DOC=%q\n' "$value"; } > "$CONFIG_FILE"
+  printf 'remembered AI_DOC=%s in %s\n' "$value" "$CONFIG_FILE"
+}
+
+refresh_ai_doc() {
+  [ -n "$AI_DOC" ] || return 0
+  local target temp
+  target="$(ai_doc_path "$AI_DOC")"
+  temp="$(mktemp)"
+  if ! curl -fsSL --max-time 60 -o "$temp" "$AI_DOC_URL"; then
+    rm -f "$temp"
+    printf 'could not download %s, %s left as it was\n' "$AI_DOC_URL" "$target" >&2
+    return 1
+  fi
+  if [ ! -s "$temp" ] || head -c 512 "$temp" | grep -qi '<html'; then
+    rm -f "$temp"
+    printf '%s did not answer with the document, %s left as it was\n' "$AI_DOC_URL" "$target" >&2
+    return 1
+  fi
+  mkdir -p "$(dirname "$target")"
+  if [ -f "$target" ] && cmp -s "$temp" "$target"; then
+    rm -f "$temp"
+    printf '%s is already current\n' "$target"
+    return 0
+  fi
+  local before=0
+  [ -f "$target" ] && before="$(wc -c < "$target")"
+  mv "$temp" "$target"
+  chmod 644 "$target"
+  printf 'updated %s from %s (%s -> %s bytes)\n' "$target" "$AI_DOC_URL" "$before" "$(wc -c < "$target")"
+}
+
+cmd_doc() {
+  [ "$#" -le 1 ] || die "usage: c7s doc [path]"
+  if [ "$#" -eq 1 ]; then
+    AI_DOC="$1"
+    remember_ai_doc "$AI_DOC"
+  fi
+  [ -n "$AI_DOC" ] || die "no AI doc configured, run: c7s doc <path>, for example c7s doc AI.md
+the path can be any file, absolute or relative to the panel checkout"
+  refresh_ai_doc
+}
+
 cmd_status() {
   local package
   [ -d "$EXTENSIONS_DIR" ] || die "no repositories at $EXTENSIONS_DIR"
@@ -512,6 +572,12 @@ cmd_config() {
   printf 'REPO_VISIBILITY %s\n' "$REPO_VISIBILITY"
   printf 'panel-rs        %s\n' "$(panel_rs 2>/dev/null || printf '(not found)')"
   printf 'RUN_DIR         %s (port %s:%s, %s RAM)\n' "$RUN_DIR" "$RUN_BIND" "$RUN_PORT" "$RUN_MEMORY"
+  if [ -n "$AI_DOC" ] && [ "$panel" != '(not found)' ]; then
+    printf 'AI_DOC          %s\n' "$(ai_doc_path "$AI_DOC")"
+  else
+    printf 'AI_DOC          %s\n' "${AI_DOC:-(not set, run: c7s doc <path>)}"
+  fi
+  printf 'AI_DOC_URL      %s\n' "$AI_DOC_URL"
 }
 
 # A throwaway panel with only the picked extensions, in its own compose
@@ -655,6 +721,7 @@ publish create or refresh the v<version> GitHub release by default; pass --no-re
   c7s clone   <repo-name>               clone a repo and install it into the panel
   c7s run     [package.name...]           start a throwaway panel with only these extensions
   c7s run     --stop | --logs | --destroy stop it, follow its build, or delete it and its data
+  c7s doc     [path]                    refresh the AI doc from AI_DOC_URL, a path sets and remembers AI_DOC
   c7s config                            show where c7s thinks everything is
 
 Configuration, read from the environment or from
@@ -669,11 +736,14 @@ $XDG_CONFIG_HOME/c7s/config (default ~/.config/c7s/config):
   RUN_PORT        its port (default 8090), RUN_BIND its address (default 127.0.0.1)
   RUN_MEMORY      its memory cap (default 6g), RUN_JOBS compile jobs (default 2)
   RUN_IMAGE       panel image (default ghcr.io/calagopus/panel:heavy)
+  AI_DOC          the extension AI doc, any file name, absolute or relative to PANEL_DIR
+                  (unset by default, c7s doc <path> sets it; c7s update refreshes it)
+  AI_DOC_URL      where it comes from (default https://calagopus.com/ai-doc/extensions.md)
 USAGE
 }
 
 case "${1:-}" in
-  pull|install|install-all|update|export|new|repo|commit|release|clone|status|list|run)
+  pull|install|install-all|update|export|new|repo|commit|release|clone|status|list|run|doc)
     resolve_panel_dir ;;
 esac
 
@@ -691,5 +761,6 @@ case "${1:-}" in
   status|list) shift; cmd_status "$@" ;;
   run)         shift; cmd_run "$@" ;;
   config)      shift; cmd_config "$@" ;;
+  doc)         shift; cmd_doc "$@" ;;
   *)           usage ;;
 esac

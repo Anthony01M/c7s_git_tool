@@ -45,6 +45,10 @@ Read from the environment, or from `$XDG_CONFIG_HOME/c7s/config` (default
 | `GITHUB_USER` | the account `gh` is logged in as |
 | `REPO_PREFIX` | `c7s_extension_` |
 | `REPO_VISIBILITY` | `private`, for repositories `c7s` creates |
+| `AI_DOC` | unset. The extension AI doc to keep current, any file name, absolute or relative to `PANEL_DIR`. `c7s doc <path>` sets it |
+| `AI_DOC_URL` | `https://calagopus.com/ai-doc/extensions.md` |
+| `AI_DOC` | unset. The extension AI doc to keep current, any file name, absolute or relative to `PANEL_DIR`. `c7s doc <path>` sets it |
+| `AI_DOC_URL` | `https://calagopus.com/ai-doc/extensions.md` |
 
 `c7s config` prints what all of these resolved to, which is the first thing to run when a
 command cannot find something.
@@ -83,6 +87,8 @@ Identifiers, packages and repository names are three views of the same thing:
 | `c7s update [--discard] [--build]` | `git pull` the panel past whatever you changed inside it. |
 | `c7s clone <repo-name>` | Clone from GitHub and install into the panel. Takes `owner/name` too. |
 | `c7s run [package...]` | Start a throwaway panel with only these extensions. `--logs`, `--stop`, `--destroy`. |
+| `c7s doc [path]` | Download the extension AI doc from `AI_DOC_URL` into `AI_DOC`. A path sets `AI_DOC` and saves it to the config file. `c7s update` refreshes it too. |
+| `c7s doc [path]` | Download the extension AI doc from `AI_DOC_URL` into `AI_DOC`. A path sets `AI_DOC` and saves it to the config file. `c7s update` refreshes it too. |
 | `c7s config` | Show where c7s thinks everything is. |
 
 ### Picking extensions
