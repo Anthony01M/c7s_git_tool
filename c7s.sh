@@ -79,7 +79,7 @@ panel_rs() {
   die "panel-rs not found, build it with: cd $PANEL_DIR && SQLX_OFFLINE=true cargo build -p panel-rs"
 }
 
-RSYNC_EXCLUDES=(--exclude node_modules --exclude dist --exclude .git --exclude target)
+RSYNC_EXCLUDES=(--exclude node_modules --exclude dist --exclude .git --exclude target --exclude .impeccable)
 
 # panel checkout -> repository. The panel keeps the crate at the extension root,
 # the repository keeps it under backend/, matching the .c7s.zip layout.
